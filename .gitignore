@@ -1,0 +1,21 @@
+# python
+.venv/
+__pycache__/
+*.pyc
+
+# secrets (HF token)
+.env
+
+# tokenized data, made by prepare_data.py
+data/
+*.bin
+
+# checkpoints
+checkpoints/
+out/
+*.pt
+
+# misc
+.DS_Store
+.vscode/
+.ipynb_checkpoints/
