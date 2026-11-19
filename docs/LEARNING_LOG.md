@@ -397,7 +397,7 @@ Step 6: the official smoke test. Overfit a single batch (loss should go to ~0), 
 
 **My check question and the correct answer**
 - Q: In the micro-step loop, what would go wrong if we forgot `loss = loss / grad_accum_steps`, but everything else stayed the same?
-- A: *(filled in after discussion)*
+- A: *(Skipped by me, answer given by Claude.)* The gradient becomes the **sum** over 4 micro-batches, so 4× too big. With plain SGD, that's a 4× bigger step. With AdamW it mostly cancels out, because Adam divides the step by the gradient's own size. What really breaks: (1) gradient clipping sees a 4× bigger norm, so it clips much more often (like a 4× tighter limit), and (2) the printed loss is 4× the real one.
 
 ---
 
@@ -425,5 +425,148 @@ First git commit, then Step 7: Kaggle notebook (clone repo, HF token from Kaggle
 
 **My check question and the correct answer**
 - Q: If this test got stuck at loss ≈ 6 and never went lower, name two possible bugs.
+- A: *(Skipped by me, answer given by Claude.)* Loss ≈ 6 is about what you get from "which token usually follows this one", with no wider context. So: (1) attention is broken, so tokens can't use earlier context (e.g. the mask blocks everything except the token itself, or the attention output never gets added to the residual stream). (2) Some weights never get updated (e.g. they're missing from the optimizer's param groups, or the LR is far too small).
+
+---
+
+## Step 7 — Kaggle runner (`kaggle_run.ipynb`) + Run A
+
+**What we built**
+- `train.py`: new `--data_dir` flag, so the data can live in an attached Kaggle Dataset (`/kaggle/input/...`, read-only) instead of `./data`.
+- `kaggle_run.ipynb`, 6 code cells: settings (`RUN`, `PREPARE_ONLY`) → clone repo + `pip install tiktoken` → find `train.bin` under `/kaggle/input`, otherwise build it with `prepare_data.py` (HF token from Kaggle Secrets) → copy an attached older checkpoint and add `--resume` → `python -u train.py ...` → plot train/val loss, print final val loss and perplexity.
+- Workflow: (1) CPU version with `PREPARE_ONLY = True` builds the data → Output → New Dataset. (2) GPU T4 version attaches the dataset and trains. (3) If cut off: attach the previous version's output and run again. It resumes by itself.
+
+**Why we did it**
+Tokenizing 331M tokens takes a while. Doing it once, on a CPU session (no GPU quota used), and saving it as a Dataset means every run (A, B, C, D, every resume) reads **byte-identical** data. That's the fair-comparison rule, enforced by the file itself instead of by trusting that the seed reproduces the same split.
+
+**Alternatives and why not**
+- *Rebuild the data in every session:* simpler, but costs GPU time on each run and resume, and you have to trust that streaming + seed give the same bytes every time.
+- *Write the code in the notebook:* the notebook would drift away from the tested code on GitHub. Thin notebook = the same `train.py` that passed the local tests.
+- *Use `/kaggle/working/data` from the same session:* lost when the session ends unless saved as output, so you'd rebuild it anyway.
+
+**Gotchas**
+- **Internet** must be on in notebook settings (git clone, pip, HF download).
+- `python -u`: without it, the training log only shows up in big chunks.
+- Pick **GPU T4** (×2 is fine, we only use one). P100 has no tensor cores, so fp16 is much slower there.
+- Checkpoints are saved at steps 499, 999, 1499, ... A cut-off loses up to 499 steps.
+- After a resume, the log has a few steps twice (from after the last checkpoint). The plot cell keeps the last value per step.
+- Local check: `train.py --run toy --data_dir data --out_dir <tmp> --max_steps 60` → val 10.83 → 9.07, and the plot cell's log parsing works.
+
+**Run A results**
+*(fill in after the Kaggle run: final val loss, perplexity, tok/sec, peak memory, wall time)*
+
+**What comes next**
+Step 8: sparse attention. First a masked reference version, then the block-sparse sliding window that really skips the work.
+
+**My check question and the correct answer**
+- Q: Kaggle kills the session at step 1,730. At which step does the resumed run start, and how many steps of work are lost?
 - A: *(filled in after discussion)*
 
+
+---
+
+## Step 8 — Sparse attention: block-sparse sliding window (`train_gpt2.py`, `benchmark.py`)
+
+**What we built**
+- `model.py`: the attention call moved into its own method, `CausalSelfAttention.attend()`. Nothing else changed.
+- `train_gpt2.py`:
+  - `window_mask` + `sliding_window_reference`: masked T×T version, **reference only**.
+  - `sliding_window_attention`: the real one. Cut into blocks of 64, give block b the keys of blocks b-1 and b, then attention per block with a small `(nb, 64, 128)` mask. Optional global tokens.
+  - `SlidingWindowAttention`: subclass that overrides only `attend()`.
+  - `Block` picks the attention class from `config.attn_type`.
+- `tests/test_model.py`: fast == reference (outputs and gradients, with padding and global tokens), and full window == dense causal.
+- `benchmark.py`: one attention layer, fwd + bwd, T = 256 / 1024 / 2048: dense reference vs dense SDPA vs sliding.
+
+**Why we did it**
+Dense attention does T×T work, so doubling the context makes attention 4× more expensive. Sliding window does T × ~128 work, so it only grows linearly. Run B checks whether we lose quality for that.
+
+**Alternatives and why not**
+- *Full attention + mask:* computes every score, then throws most away. Saves nothing. We keep it only as the reference.
+- *Per-token sliding window (every token sees exactly the last 128):* nicer pattern, but it can't be done with plain reshapes. You need a custom kernel (FlexAttention / Triton). Block windows give the same idea with plain PyTorch ops.
+- *Hand-written softmax inside the blocks:* would make B look slow just because run A uses the fused SDPA kernel. Same kernel for both = fair speed comparison.
+
+**Gotchas**
+- At T=256 the saving is small. Sliding sees on average 80 keys per query versus 128 for dense causal, and attention is a small part of the model's total compute (the MLPs and the 50257-wide output layer dominate). So **run B at 256 will not be noticeably faster** and may be a bit worse in loss (less context). The real win is at 1024–2048 (94 vs 512–1024 keys).
+- On CPU, sliding is slower than dense at 256 (8.7 vs 10.9 ms) because of the extra pad/cat/mask work. At 2048 it's faster (67 vs 101 ms). Real numbers have to come from the T4.
+- Dense SDPA on the T4 already doesn't store T×T (memory-efficient kernel). So the big **memory** saving is vs the naive reference. Vs SDPA, the saving is mostly **compute**.
+- `n_global = 0` for run B on purpose. Distances inside a window are at most 127, at train and at test time, which is why it can run at 2048 after training at 256. A global token at position 0 would be 2000 positions away at test time, a RoPE distance the model never saw in training.
+- Padding queries at the end can attend to real keys, but their outputs are cut off with `[:, :, :T]`, so they don't matter.
+- Long-context *evaluation* of a trained model still needs the RoPE cache and the `block_size` assert in `GPT` to allow longer T. That's part of run B's evaluation (Step 9). The benchmark builds its own RoPE cache, so it already works.
+
+**What comes next**
+Run `benchmark.py` on the T4 for the real speed/memory numbers. Then Step 9 (run B + long-context eval) or Step 10 (MoE).
+
+**My check question and the correct answer**
+- Q: With block = 64 and window = 2, how many keys does the query at position 200 see, and which positions are they?
+- A: *(filled in after discussion)*
+
+---
+
+## Step 10a — MoE layer: router, top-k, experts, combine (`MoE` in `train_gpt2.py`)
+
+**What we built**
+`MoE(cfg)`: router `Linear(384, 4, bias=False)`, then softmax, then top-k (k=2, renormalized; k=1 keeps the raw prob). Then a loop over the 4 experts: gather the tokens that picked expert e, run the expert on them, multiply by their gate weight, `index_add_` back. It saves `probs` and `top_i` for 10b. It's not connected to `Block` yet.
+
+**Why we did it**
+The MLP is 67% of a block's weights and holds much of the stored knowledge. MoE gives the model 4× more MLP weights, but each token only pays for k of them. Run C tests whether more total params at the same per-token compute lowers the loss.
+
+**Alternatives and why not**
+- *Dense "soft" mixture (every token through every expert, weighted):* no compute saving at all, so it's just a bigger MLP.
+- *Capacity factor + fixed buffers (Switch/GShard):* needed for many GPUs with fixed shapes. On one GPU, gathering per expert is simpler and drops no tokens.
+- *Loop over tokens:* thousands of tiny matmuls, very slow. 4 loop steps with one big matmul each is fast.
+
+**Gotchas**
+- **Top-1 + renormalize = dead router**: the weight is always 1.0, so the router gradient is 0.000 (we measured it). Top-1 keeps the raw prob.
+- `topk` itself has no gradient. The router learns only through the gate weights (and, in 10b, through the aux loss).
+- `y.to(out.dtype)`: under fp16 autocast the expert output is fp16 but `out` may be fp32, and `index_add_` needs matching dtypes.
+- At random init the load is already uneven (4/4/2/6 of 16 slots). Left alone, this tends to snowball: router collapse, explained in 10b.
+
+**Open decision (for 10b)**
+Top-2 with full-width experts is **not** compute-matched with A: 33.5M active params vs 29.9M. Options: (1) half-width experts for top-2 (`expert_hidden_mult = 2`), so 2 × half = 1 normal MLP, compute-matched; (2) keep full width and report it honestly.
+
+**What comes next**
+10b: Switch load-balancing loss, connect MoE into every 2nd `Block`, add the aux loss to the training loss, log tokens per expert.
+
+**My check question and the correct answer**
+- Q: With 4 experts and top-2, a batch has 64 × 256 = 16,384 tokens. If routing were perfectly balanced, how many tokens would each expert process?
+- A: 16,384 x 2 slots / 4 experts = 8,192 each (half the batch). (Skipped by me, answer given by Claude.)
+
+---
+
+## Step 10b — MoE wired in: load-balancing loss, every 2nd block, expert logging
+
+**What we built**
+- `MoE.forward`: also computes the Switch load-balancing loss (`self.aux_loss`) and the share of tokens per expert (`self.load`).
+- `Block(config, layer)`: uses `MoE` instead of `MLP` in blocks 1, 3, 5 when `use_moe` is on. `GPT` passes the layer index.
+- `GPT.forward`: training loss = CE + 0.01 x (sum of the 3 aux losses). In eval mode it's CE only.
+- `train.py`: prints `expert load:` after each log line and writes `experts_<run>.txt`.
+- `config.py`: run C uses half-width experts (`expert_hidden_mult=2`). New `toy_moe` config for CPU.
+- Tests: wiring + param count + train/eval loss difference, and aux loss at balance vs collapse.
+
+**Why we did it**
+Without the aux loss the router collapses. A few experts win early, get trained more, get picked even more, and the others die. Then MoE is just a small dense MLP with extra weights nobody uses.
+
+**Decision: half-width experts for run C**
+Top-2 with full-width experts uses 33.5M active params per token vs 29.9M for A, so C would get more compute and the comparison isn't fair. With half width, 2 x half = 1 normal MLP: C has 33.5M total but 29.95M active, the same as A. C_k1 keeps full width (1 x full = 1 MLP), also compute-matched, with 40.6M total.
+Honest expectation: half-width top-2 adds only 3.5M params, so the gain over B may be small. C_k1 has more total params at the same compute.
+
+**Alternatives and why not**
+- *No aux loss, just hope:* router collapse is the normal outcome, not a rare one.
+- *Aux loss in the val loss too:* then C's val loss would be about 0.03 higher for a reason unrelated to language modelling, and comparing it with A/B would be unfair.
+- *Z-loss / expert-choice routing (newer methods):* they work, but they're more to explain. Switch loss is the standard first method and is easy to explain in one formula.
+
+**Gotchas**
+- `frac` (counts) has no gradient. All the push comes through `probs.mean(0)`.
+- The train loss printed for C is about 0.03 higher than its CE. Compare runs on **val** loss.
+- `expert load` comes from the last micro batch only, so it's a bit noisy from step to step.
+- Python <3.12 doesn't allow `f"{"x"}"` (the same quote inside an f-string). Kaggle may be on 3.11, so keep the inner quotes single.
+
+**Results (toy_moe, CPU, 100 steps)**
+val 10.84 -> 8.33. Expert load at step 99: `0.25 0.31 0.17 0.27`, so no collapse.
+
+**What comes next**
+Train A, B, C on Kaggle (`RUN = "C"` in `kaggle_train.ipynb`), then Step 9 (long-context eval) and Step 13 (results + plots, including expert usage from `experts_C.txt`).
+
+**My check question and the correct answer**
+- Q: Expert loads are `[0.70, 0.10, 0.10, 0.10]` and router probs average the same. Is the aux loss above or below 1, and which expert's probability does the gradient push down hardest?
+- A: 4 x (0.49 + 0.01 + 0.01 + 0.01) = 2.08, so above 1. Expert 0's, because its gradient is weighted by its big share (0.70).

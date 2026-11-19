@@ -12,6 +12,8 @@ Alphabetical. One or two plain sentences per term.
 
 **Attention (self-attention)**: each token builds a weighted mix of the other tokens' information, where the weights say how relevant each other token is. "Self" because the tokens attend to their own sequence.
 
+**Auxiliary loss (aux loss)**: an extra term added to the main training loss to push the model toward some behaviour. For MoE: `loss = CE + 0.01 * load_balancing_loss`. Only used while training, so validation loss stays plain cross-entropy.
+
 **Autocast (mixed precision)**: `torch.autocast` runs the heavy matmuls in fp16 but keeps sensitive operations (softmax, loss, weight updates) in fp32. Speed of fp16, safety of fp32.
 
 **Autoregressive**: generating one token at a time, where each new token is fed back in as input for the next prediction.
@@ -20,7 +22,11 @@ Alphabetical. One or two plain sentences per term.
 
 **Bias (in a layer)**: a learned number added after a multiplication (`y = Wx + b`), letting the layer shift its output. GPT-2 uses biases. Many newer models drop them.
 
+**Block-sparse attention**: sparse attention done on whole blocks of tokens (64 for us): cut the sequence into blocks and give each query block only a few key blocks. Skipped blocks are never computed, which is why it really saves work, unlike masking.
+
 **BPE (Byte-Pair Encoding)**: a tokenizer that starts from bytes and repeatedly merges the most frequent adjacent pair into a new token. Common words become one token, rare words become several pieces. `"Shrey"` → `'Sh','rey'`.
+
+**Capacity factor**: in big MoE systems (Switch, GShard), a hard limit on how many tokens one expert may take per batch, so every expert gets a fixed-size tensor. Extra tokens are dropped. We don't use it: on one GPU we can just gather whatever tokens picked each expert.
 
 **Causal (masking)**: the rule that the prediction at position t may only use tokens at positions ≤ t. Otherwise the model could cheat by looking at the answer.
 
@@ -50,15 +56,25 @@ Alphabetical. One or two plain sentences per term.
 
 **Embedding**: a learned lookup table that turns an integer id into a vector. Token id 464 → row 464 of a `(50257, 384)` matrix.
 
+**Environment variable**: a named value the operating system hands to every program it starts, e.g. `HF_TOKEN`. Set it once in the notebook with `os.environ[...]` and child processes like `!python prepare_data.py` can read it, without the secret ever appearing in code.
+
 **EOT (end-of-text) token**: a special token (id 50256 in GPT-2) placed between documents, so the model learns where one text ends and another begins.
 
 **Epoch**: one full pass over the training data. For us, ~1.29M chunks of 256 tokens ≈ 5,050 optimizer steps.
 
+**Expert**: in MoE, one of several separate MLPs in the same layer. Ours are normal `MLP` blocks. Each token only goes through the few experts the router picks.
+
+**FLOPs**: floating-point operations, a count of how much math something does. Attention costs about `T x keys_per_query x hd` multiply-adds per head, so fewer keys per query = fewer FLOPs.
+
 **fp16 (half precision)**: 16-bit floating-point numbers: half the memory and much faster on a T4 than 32-bit, but they can't represent very small values (below ~6e-8 they round to 0).
+
+**Gate weight**: the number an expert's output gets multiplied by before the outputs are added. For top-2 it's the two router probabilities rescaled to sum to 1, e.g. 0.6 and 0.4.
 
 **Gated dataset**: a Hugging Face dataset you can only download after accepting its terms on the website and authenticating with a token.
 
 **GELU**: the activation GPT-2 uses: roughly `x × (probability x is above a random normal value)`. Smooth near 0 and lets small negatives through. `GELU(-1) = -0.16`, `GELU(0.5) = 0.35`, `GELU(3) = 3.0`.
+
+**Global tokens**: a few tokens (here, the first `n_global` of the sequence) that every query may attend to, even when they are outside its window. A cheap way to give every position a route to far-away information. Off (0) for run B.
 
 **GPU**: a chip with thousands of small cores that do many multiplications at once. Neural networks are mostly big matrix multiplications, so GPUs make training them much faster.
 
@@ -74,11 +90,17 @@ Alphabetical. One or two plain sentences per term.
 
 **Hyperparameter**: a setting *we* choose before training (learning rate, layers, batch size), as opposed to a parameter the model learns.
 
+**Kaggle Dataset**: a versioned folder of files you upload or create on Kaggle, which any notebook can attach read-only under `/kaggle/input/`. We store `train.bin` / `val.bin` there once, so every run uses the exact same bytes.
+
+**Kaggle Secrets**: Kaggle's place for private values like tokens (Add-ons -> Secrets). The notebook reads them with `UserSecretsClient().get_secret("HF_TOKEN")`, so they never show up in the notebook or on GitHub.
+
 **Language model**: a model that, given a sequence of tokens, outputs a probability for every possible next token.
 
 **LayerNorm**: rescales each token's vector to mean 0 and variance 1, then applies a learned scale and shift. Keeps the numbers in a healthy range as they pass through many layers.
 
 **Learning rate (LR)**: how big a step the optimizer takes when updating weights. Too high and training explodes; too low and it crawls.
+
+**Load-balancing loss (Switch)**: `E * sum_e(f_e * P_e)`, where `f_e` = share of tokens sent to expert e and `P_e` = average router probability for e. It is 1.0 when all experts get an equal share and grows when a few experts take everything (2.0 when 2 of 4 take it all). Example: loads `[0.25, 0.25, 0.25, 0.25]` give 1.0.
 
 **Logits**: the raw, unnormalized scores the model outputs, one per vocabulary token. They can be any real number. Softmax turns them into probabilities.
 
@@ -95,6 +117,8 @@ Alphabetical. One or two plain sentences per term.
 **Multi-head attention**: running several smaller attentions (6 heads × 64 dims) in parallel instead of one big one, so different heads can track different relationships (e.g. previous word vs. subject of the sentence).
 
 **Next-token prediction**: the training task. Given tokens 0..t, predict token t+1. Inputs `x = tokens[0:T]`, targets `y = tokens[1:T+1]`.
+
+**Notebook output (Kaggle)**: everything in `/kaggle/working` when a saved version finishes. It is kept, can be downloaded, turned into a Dataset, or attached as input to a later version (that's how we resume from a checkpoint).
 
 **Optimizer**: the algorithm that turns gradients into weight updates (SGD, Adam, AdamW). `opt.step()` applies one update.
 
@@ -120,15 +144,25 @@ Alphabetical. One or two plain sentences per term.
 
 **Random seed / generator**: a starting number that makes 'random' choices repeatable. We give the data shuffle its own `torch.Generator` (seed 1337), so model init can't change which batches a run sees.
 
+**Reference implementation**: a slow but obviously-correct version of something, used only to check the fast version gives the same numbers. Our masked T x T attention is one.
+
 **ReLU**: `max(0, x)`: keep positives, zero out negatives. Simple and fast, but it has a hard corner at 0 and can produce dead neurons.
 
+**Router collapse**: an MoE failure where the router sends almost every token to one or two experts. Those experts get trained more, so they get even better, so they get picked even more. The rest stop learning. The load-balancing loss prevents it.
+
 **RoPE (rotary position embedding)**: encodes position by rotating each query/key vector (as 2D pairs) by an angle proportional to its position. Dot products then depend only on the distance between tokens. 0 parameters. Used by LLaMA and DeepSeek.
+
+**Router (gate)**: a small Linear layer (384 -> 4, no bias) that gives each token one score per expert. Softmax turns the scores into probabilities, and the top-k experts are used. It learns along with the rest of the model.
+
+**Save & Run All (Kaggle commit)**: runs the whole notebook top to bottom in the background as a saved version, so you can close the browser. Limited to 12 hours per session on GPU.
 
 **Scaled dot-product**: dividing q·k by √head_dim. Without it, scores grow with head size (std 8 for hd=64), softmax becomes almost one-hot, and gradients vanish.
 
 **SDPA (`F.scaled_dot_product_attention`)**: PyTorch's built-in fused attention. Same math as the hand-written version, but it never stores the full T×T score matrix, so it's faster and uses far less memory.
 
 **Shard**: one file out of a dataset that is split into many files (tiny-webtext train = 69 parquet shards).
+
+**Sliding-window attention**: each token attends only to the tokens close behind it, not the whole past. Ours: the token's own block of 64 plus the previous block, so 65 to 128 keys. Cost grows like T x window instead of T x T.
 
 **Smoke test**: a quick, cheap test that the whole thing runs and basically works (loss drops, a single batch can be memorized) before spending real time or GPU on it.
 
@@ -144,9 +178,13 @@ Alphabetical. One or two plain sentences per term.
 
 **Tokenizer**: converts text into a list of integer ids and back. `"Hello world"` → `[15496, 995]` with GPT-2's tokenizer.
 
+**Top-k routing**: send each token only to the k experts with the highest router probability (k=2 or k=1 for us). The other experts are skipped for that token, which is where MoE saves compute.
+
 **Train/validation split**: dividing data into a part the model learns from and a held-out part used only to measure it.
 
 **uint16**: unsigned 16-bit integer, values 0–65535, 2 bytes each. Enough for GPT-2 ids (max 50256), and 4× smaller than int64.
+
+**Unbuffered output (`python -u`)**: Python normally collects printed text and writes it in chunks when its output goes to a pipe instead of a screen. `-u` makes every print show up immediately, so the Kaggle log is live.
 
 **Underflow**: when a number is too small for its format and becomes exactly 0. In fp16 this kills small gradients, which is why we use GradScaler.
 

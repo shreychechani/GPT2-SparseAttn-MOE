@@ -4,6 +4,7 @@ Training script for all runs (same structure as Karpathy's build-nanogpt).
     python train.py --run toy               # small CPU test
     python train.py --run A                 # real run on the GPU
     python train.py --run A --resume        # continue from the last checkpoint
+    python train.py --run A --data_dir /kaggle/input/... --out_dir /kaggle/working/checkpoints
 """
 import argparse
 import math
@@ -50,11 +51,13 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--run", default="toy")
 parser.add_argument("--resume", action="store_true")
 parser.add_argument("--out_dir", default=None) # on kaggle: /kaggle/working/checkpoints
+parser.add_argument("--data_dir", default=None) # on kaggle: the folder with train.bin / val.bin
 parser.add_argument("--max_steps", type=int, default=None) # override, for quick tests
 args = parser.parse_args()
 
 mcfg, tcfg = get_config(args.run)
 out_dir = args.out_dir or tcfg.out_dir
+data_dir = args.data_dir or tcfg.data_dir
 os.makedirs(out_dir, exist_ok=True)
 
 device = tcfg.device
@@ -73,8 +76,8 @@ grad_accum_steps = tcfg.grad_accum
 total_batch_size = B * T * grad_accum_steps
 print(f"total batch size: {total_batch_size:,} tokens => gradient accumulation steps: {grad_accum_steps}")
 
-train_loader = DataLoaderLite(B=B, T=T, split="train", data_dir=tcfg.data_dir)
-val_loader = DataLoaderLite(B=B, T=T, split="val", data_dir=tcfg.data_dir)
+train_loader = DataLoaderLite(B=B, T=T, split="train", data_dir=data_dir)
+val_loader = DataLoaderLite(B=B, T=T, split="val", data_dir=data_dir)
 
 model = GPT(mcfg)
 model.to(device)
@@ -118,8 +121,11 @@ if args.resume and os.path.exists(ckpt_path):
     print(f"resumed from {ckpt_path} at step {start_step}")
 
 log_file = os.path.join(out_dir, f"log_{args.run}.txt")
+expert_file = os.path.join(out_dir, f"experts_{args.run}.txt") # MoE runs only
 if start_step == 0:
     open(log_file, "w").close() # start a fresh log
+    if mcfg.use_moe:
+        open(expert_file, "w").close()
 enc = tiktoken.get_encoding("gpt2")
 
 for step in range(start_step, max_steps):
@@ -180,6 +186,12 @@ for step in range(start_step, max_steps):
               f"| dt: {dt*1000:.2f}ms | tok/sec: {tokens_per_sec:.2f}{mem}")
         with open(log_file, "a") as f:
             f.write(f"{step} train {loss_accum.item():.6f}\n")
+        if mcfg.use_moe:
+            # share of tokens each expert got (last micro batch), one group per MoE layer
+            loads = [b.mlp.load.tolist() for b in model.transformer.h if hasattr(b.mlp, "load")]
+            print("expert load:", " | ".join(" ".join(f"{p:.2f}" for p in l) for l in loads))
+            with open(expert_file, "a") as f:
+                f.write(f"{step} " + " ".join(f"{p:.4f}" for l in loads for p in l) + "\n")
 
     # save a checkpoint so a kaggle cut-off doesn't lose everything
     if (step + 1) % tcfg.ckpt_interval == 0 or last_step:

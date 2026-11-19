@@ -72,11 +72,14 @@ Marked "REFERENCE": it builds the whole T×T matrix, so it's only used in tests.
 q, k, v = self.c_attn(x).split(C, dim=2)          # (B,T,1152) -> 3 × (B,T,384)
 q = q.view(B,T,6,64).transpose(1,2)               # (B,T,384) -> (B,T,6,64) -> (B,6,T,64)
 q, k = apply_rope(q,...), apply_rope(k,...)       # positions (q and k only)
-y = F.scaled_dot_product_attention(q,k,v, is_causal=True)   # (B,6,T,64), fused, no T×T stored
+y = self.attend(q, k, v)                          # (B,6,T,64)
 y = y.transpose(1,2).contiguous().view(B,T,384)   # merge heads
 return self.c_proj(y)                             # (B,T,384)
 ```
 Heads are moved to dim 1 so they act like an extra batch dimension: all 6 are computed in parallel by the same matmul.
+
+### `attend(q, k, v)` (added in Step 8)
+Dense version: `F.scaled_dot_product_attention(q, k, v, is_causal=True)`, a fused kernel that doesn't store T×T. It's a separate method so `SlidingWindowAttention` (in `train_gpt2.py`) can override **only this one method**. The q/k/v projections, RoPE, head split and `c_proj` stay exactly the same, so run B differs from run A in the attention pattern and nothing else.
 
 ### Tests (`tests/test_model.py`)
 - **Causality:** change token 10 → outputs 0–9 are identical, outputs 10+ change.

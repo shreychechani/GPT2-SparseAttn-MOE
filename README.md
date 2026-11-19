@@ -35,8 +35,10 @@ Metrics: validation loss / perplexity, tokens/sec, peak GPU memory, and tokens p
 | `prepare_data.py` | downloads the dataset, tokenizes it, writes `train.bin` / `val.bin` |
 | `config.py` | model and training settings for every run (A, B, C, D, toy) |
 | `model.py` | RoPE and causal self-attention |
-| `train_gpt2.py` | the full model: MLP, Block, GPT, `generate()` |
+| `train_gpt2.py` | the full model: sliding-window attention, MLP, Block, GPT, `generate()` |
+| `benchmark.py` | speed / memory of dense vs sliding attention at 256 / 1024 / 2048 |
 | `train.py` | training loop: fp16 + GradScaler, gradient accumulation, warmup + cosine LR, eval, checkpoints, resume |
+| `kaggle_run.ipynb` | thin Kaggle notebook: clone, find or build data, train, plot |
 | `tests/` | correctness tests (RoPE, causality, attention, MLP, overfit one batch) |
 | `docs/` | notes: learning log, glossary, file walkthroughs |
 
@@ -60,7 +62,7 @@ python train.py --run A --resume                  # continue after a cut-off
 python train_gpt2.py                              # generate text with an untrained model
 ```
 
-On Kaggle, the HF token comes from Kaggle Secrets (`HF_TOKEN`), and checkpoints go to `/kaggle/working` with `--out_dir /kaggle/working/checkpoints`.
+On Kaggle, use `kaggle_run.ipynb`: the HF token comes from Kaggle Secrets (`HF_TOKEN`), the tokenized data is attached as a Kaggle Dataset (`--data_dir`), and checkpoints go to `/kaggle/working/checkpoints`.
 
 ## References
 

@@ -40,13 +40,16 @@
 - MoE blocks (`i % 2 == 1`): `n_experts` copies of the expert MLP plus a router `d × n_experts`. *Active* counts only `top_k` experts.
 - Embeddings: `V·d`, plus the final LayerNorm. Positions add **0** (RoPE has no table), and the LM head adds **0** (weight tying).
 
+**Expert width (Step 10b):** run C (top-2) uses `expert_hidden_mult=2`, so each expert is half as wide as a normal MLP. 2 half experts = 1 normal MLP, so the compute per token is the same as A. C_k1 (top-1) keeps full width: 1 x full = 1 normal MLP. `toy_moe` is a CPU-sized version of C.
+
 Output of `python config.py`:
 ```
-run   attn       MoE   total params   active/token
-A     dense        -     29,946,240     29,946,240
-B     sliding      -     29,946,240     29,946,240
-C     sliding    k=2     40,584,960     33,495,552
-C_k1  sliding    k=1     40,584,960     29,950,848
-D     dsa        k=2     40,584,960     33,495,552   (+ indexer, not counted yet)
-toy   dense        -      3,316,544      3,316,544
+run     attn       MoE   total params   active/token
+A       dense        -     29,946,240     29,946,240
+B       sliding      -     29,946,240     29,946,240
+C       sliding    k=2     33,497,856     29,952,000
+C_k1    sliding    k=1     40,584,960     29,950,848
+D       dsa        k=2     33,497,856     29,952,000   (+ indexer, not counted yet)
+toy     dense        -      3,316,544      3,316,544
+toy_moe sliding    k=2      3,350,016      3,316,864
 ```

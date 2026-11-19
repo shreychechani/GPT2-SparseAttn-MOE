@@ -71,15 +71,18 @@ _TRAIN = TrainConfig()
 RUNS = {
     "A":    (_A, _TRAIN),                                              # dense baseline
     "B":    (replace(_A, attn_type="sliding"), _TRAIN),                # + sparse attention
-    "C":    (replace(_A, attn_type="sliding", use_moe=True), _TRAIN),  # + MoE top-2
-    "C_k1": (replace(_A, attn_type="sliding", use_moe=True, moe_top_k=1), _TRAIN),
-    "D":    (replace(_A, attn_type="dsa", use_moe=True), _TRAIN),      # DSA instead of sliding
+    # top-2 with half-width experts: 2 x half = 1 normal MLP, same compute per token as A
+    "C":    (replace(_A, attn_type="sliding", use_moe=True, expert_hidden_mult=2), _TRAIN),
+    "C_k1": (replace(_A, attn_type="sliding", use_moe=True, moe_top_k=1), _TRAIN),  # 1 x full width
+    "D":    (replace(_A, attn_type="dsa", use_moe=True, expert_hidden_mult=2), _TRAIN),  # DSA instead of sliding
     # small config for testing on CPU (vocab has to stay the same as the tokenizer)
     "toy":  (replace(_A, block_size=64, n_layer=2, n_head=4, n_embd=64, attn_block=16),
              replace(_TRAIN, batch_size=8, grad_accum=1, max_iters=100, warmup_iters=10,
                      eval_interval=25, eval_iters=5, ckpt_interval=50, device="cpu",
                      dtype="float32")),
 }
+RUNS["toy_moe"] = (replace(RUNS["toy"][0], attn_type="sliding", use_moe=True, expert_hidden_mult=2),
+                   RUNS["toy"][1])  # toy version of run C
 
 
 def get_config(name):
@@ -115,8 +118,8 @@ def estimate_params(m: ModelConfig):
 
 
 if __name__ == "__main__":
-    print(f"{'run':5s} {'attn':8s} {'MoE':>5s} {'total params':>14s} {'active/token':>14s}")
+    print(f"{'run':7s} {'attn':8s} {'MoE':>5s} {'total params':>14s} {'active/token':>14s}")
     for name, (m, t) in RUNS.items():
         total, active = estimate_params(m)
         moe = f"k={m.moe_top_k}" if m.use_moe else "-"
-        print(f"{name:5s} {m.attn_type:8s} {moe:>5s} {total:>14,} {active:>14,}")
+        print(f"{name:7s} {m.attn_type:8s} {moe:>5s} {total:>14,} {active:>14,}")

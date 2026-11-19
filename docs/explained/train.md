@@ -2,7 +2,7 @@
 
 Same structure as Karpathy's build-nanogpt `train_gpt2.py`. Shape letters: **B** batch (64), **T** block_size (256).
 
-Run it: `python train.py --run toy` (CPU test), `--run A` (real), `--resume`, `--out_dir /kaggle/working/checkpoints`, `--max_steps N`.
+Run it: `python train.py --run toy` (CPU test), `--run A` (real), `--resume`, `--out_dir /kaggle/working/checkpoints`, `--data_dir <folder with train.bin>`, `--max_steps N`.
 
 ---
 
@@ -61,6 +61,9 @@ every ckpt_interval steps: save checkpoint
 - **Gradient clipping:** if the total gradient length (norm) > 1.0, scale it down to 1.0. One bad batch can't throw the weights far.
 - **`norm` in the printout:** a healthy run stays roughly 0.3–1.5. Sudden spikes mean instability.
 - **`torch.cuda.synchronize()`:** waits for the GPU, so `dt` and tok/sec are real.
+
+- **MoE runs:** after each log line it prints `expert load: 0.25 0.31 0.17 0.27 | ...`, one group of 4 per MoE layer (blocks 1, 3, 5). Each number is the share of token slots that expert got in the last micro batch. Also written to `experts_<run>.txt` as `step` + 12 numbers, for the expert-usage plot.
+- **MoE train loss** includes `0.01 * aux` (about +0.03 for 3 layers). The **val loss** doesn't, because the aux loss is only added in `model.train()` mode. Compare runs on val loss.
 
 ## 7. Checkpoint + resume
 Saved: `model`, `optimizer` (Adam's running averages), `scaler`, `step`, `data_position`, `run`. Written to `ckpt_<run>.pt.tmp`, then `os.replace` (atomic).

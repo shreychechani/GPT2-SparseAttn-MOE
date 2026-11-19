@@ -67,13 +67,15 @@ class CausalSelfAttention(nn.Module):
         # RoPE goes on q and k only
         q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
 
-        if use_reference:
-            y = causal_attention_reference(q, k, v)
-        else:
-            # fused kernel, same result but doesn't store the T x T matrix
-            y = F.scaled_dot_product_attention(
-                q, k, v, is_causal=True,
-                dropout_p=self.dropout if self.training else 0.0)
+        y = self.attend(q, k, v, use_reference)  # (B, nh, T, hd)
         # merge heads: (B, nh, T, hd) -> (B, T, C)
         y = y.transpose(1, 2).contiguous().view(B, T, C)
         return self.c_proj(y)
+
+    def attend(self, q, k, v, use_reference=False):  # sparse versions only replace this
+        if use_reference:
+            return causal_attention_reference(q, k, v)
+        # fused kernel, same result but doesn't store the T x T matrix
+        return F.scaled_dot_product_attention(
+            q, k, v, is_causal=True,
+            dropout_p=self.dropout if self.training else 0.0)
