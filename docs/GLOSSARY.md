@@ -18,9 +18,11 @@ Alphabetical. One or two plain sentences per term.
 
 **Autoregressive**: generating one token at a time, where each new token is fed back in as input for the next prediction.
 
-**Batch**: a group of training examples processed together. For us, B = 64 sequences of T = 256 tokens, as tensors `x` and `y` of shape `(64, 256)`.
+**Batch**: a group of training examples processed together. For us, B = 32 sequences of T = 256 tokens, as tensors `x` and `y` of shape `(32, 256)`.
 
 **Bias (in a layer)**: a learned number added after a multiplication (`y = Wx + b`), letting the layer shift its output. GPT-2 uses biases. Many newer models drop them.
+
+**Block (3 meanings in this project)**: (1) *Transformer block*: one layer of the model, `Block` in `train_gpt2.py` = LayerNorm, attention, LayerNorm, MLP/MoE, with residual adds. We stack 6. (2) *Attention block*: a chunk of 64 consecutive tokens in the sliding window (`attn_block`). (3) `block_size`: the context length, 256. Same word, unrelated things.
 
 **Block-sparse attention**: sparse attention done on whole blocks of tokens (64 for us): cut the sequence into blocks and give each query block only a few key blocks. Skipped blocks are never computed, which is why it really saves work, unlike masking.
 
@@ -60,7 +62,7 @@ Alphabetical. One or two plain sentences per term.
 
 **EOT (end-of-text) token**: a special token (id 50256 in GPT-2) placed between documents, so the model learns where one text ends and another begins.
 
-**Epoch**: one full pass over the training data. For us, ~1.29M chunks of 256 tokens ≈ 5,050 optimizer steps.
+**Epoch**: one full pass over the training data. For us, ~1.25M chunks of 256 tokens ≈ 4,865 optimizer steps.
 
 **Expert**: in MoE, one of several separate MLPs in the same layer. Ours are normal `MLP` blocks. Each token only goes through the few experts the router picks.
 

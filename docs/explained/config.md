@@ -21,7 +21,7 @@
 | `use_moe` … `aux_loss_coef` | | MoE settings (Step 10). `moe_every=2` → blocks 1, 3, 5 use MoE |
 
 ## `TrainConfig` (optimization + system)
-- **Tokens per optimizer step** = `batch_size × block_size × grad_accum` = 64 × 256 × 4 = **65,536**. One pass over ~331M tokens ≈ **5,050 steps**.
+- **Tokens per optimizer step** = `batch_size × block_size × grad_accum` = 32 × 256 × 8 = **65,536** (was 64 × 4, which ran out of memory on the T4). One pass over ~331M tokens ≈ **5,050 steps**.
 - `max_iters=None` means one full pass (computed in `train.py` from `meta.json`).
 - AdamW settings (`lr`, `betas`, `weight_decay`), warmup + cosine schedule, and `grad_clip` are all explained in Step 5.
 - `eval_interval`, `ckpt_interval`: how often to measure val loss and save. Checkpoints protect against Kaggle session cut-offs.

@@ -23,7 +23,7 @@ if pos + B*T + 1 > len(tokens): pos = 0    # wrap around at the end
 - `get_config(args.run)` → model config + train config.
 - device: `auto` → cuda if available, else cpu. `use_fp16` only on cuda.
 - `torch.manual_seed(1337)` → same initial weights every time.
-- tokens per step = 64 × 256 × 4 = **65,536**. `max_steps` = one pass = len(train) // 65,536 ≈ **5,050** on the full data.
+- tokens per step = 32 × 256 × 8 = **65,536**. `max_steps` = one pass = len(train) // 65,536 ≈ **4,865** on the full data.
 
 ## 3. Optimizer (`GPT.configure_optimizers` in `train_gpt2.py`)
 | group | which params | run A |
@@ -49,10 +49,10 @@ fp16 can't represent numbers below ~6e-8, so tiny gradients become 0 ("underflow
 ```
 if step % eval_interval == 0:   val loss over eval_iters batches (no_grad) + print a sample
 zero_grad
-repeat grad_accum (4) times:
+repeat grad_accum (8) times:
     x, y = next_batch()
     with autocast(fp16): logits, loss = model(x, y)
-    loss = loss / 4                 # so the 4 backward()s add up to a MEAN
+    loss = loss / 8                 # so the 8 backward()s add up to a MEAN
     scaler.scale(loss).backward()   # gradients ADD UP across micro-steps
 unscale_  ->  clip_grad_norm_(1.0)  ->  set lr  ->  scaler.step  ->  scaler.update
 print step | loss | lr | norm | dt | tok/sec | mem

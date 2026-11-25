@@ -570,3 +570,21 @@ Train A, B, C on Kaggle (`RUN = "C"` in `kaggle_train.ipynb`), then Step 9 (long
 **My check question and the correct answer**
 - Q: Expert loads are `[0.70, 0.10, 0.10, 0.10]` and router probs average the same. Is the aux loss above or below 1, and which expert's probability does the gradient push down hardest?
 - A: 4 x (0.49 + 0.01 + 0.01 + 0.01) = 2.08, so above 1. Expert 0's, because its gradient is weighted by its big share (0.70).
+
+---
+
+## Fix — CUDA out of memory on the T4 (run A, step 1)
+
+**What happened**
+Step 0 peaked at 10.95 GB, then step 1 crashed: `CUDA out of memory. Tried to allocate 3.07 GiB`. That 3.07 GiB is exactly the fp32 logits of one micro batch: 64 x 256 x 50,257 x 4 bytes. The logits, their fp32 copy for the loss, and their gradient are the biggest tensors in the model, bigger than all the weights.
+
+**Fix**
+`batch_size` 64 -> 32, `grad_accum` 4 -> 8. Tokens per optimizer step stay 32 x 256 x 8 = 65,536, so the gradient, the LR schedule and the order of the data are the same. Only the peak memory changes (about half for the logits). All runs (A/B/C) use the new setting, so the comparison stays fair.
+
+**Gotchas**
+- The real data is 318,889,991 train tokens (not ~331M), so one pass = 4,865 steps.
+- Step 0's `dt` (10.8 s) and tok/sec are slow because of CUDA warm-up. Look at later steps for the real speed.
+
+**My check question and the correct answer**
+- Q: Why doesn't halving the micro batch change the loss curve, if we also double grad_accum?
+- A: Each optimizer step still averages the gradient over the same 65,536 tokens (we divide the loss by grad_accum), so the update is the same up to float rounding.

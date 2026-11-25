@@ -38,9 +38,10 @@ class ModelConfig:
 
 @dataclass(frozen=True)
 class TrainConfig:
-    # tokens per step = 64 * 256 * 4 = 65,536, so one epoch is about 5,050 steps
-    batch_size: int = 64
-    grad_accum: int = 4
+    # tokens per step = 32 * 256 * 8 = 65,536, so one epoch is about 4,865 steps
+    # (64 x 4 ran out of memory on the T4: the 50257-wide logits alone are 3 GB)
+    batch_size: int = 32
+    grad_accum: int = 8
     max_iters: int | None = None  # None means one full pass over the data
 
     # AdamW
