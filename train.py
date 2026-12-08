@@ -20,6 +20,7 @@ from train_gpt2 import GPT
 
 # -----------------------------------------------------------------------------
 
+
 class DataLoaderLite:
     def __init__(self, B, T, split, data_dir):
         self.B = B
@@ -35,7 +36,7 @@ class DataLoaderLite:
 
     def next_batch(self):
         B, T = self.B, self.T
-        buf = self.tokens[self.current_position : self.current_position + B * T + 1]
+        buf = self.tokens[self.current_position:self.current_position + B * T + 1]
         buf = torch.from_numpy(buf.astype(np.int64)) # uint16 -> int64 for the embedding
         x = buf[:-1].view(B, T) # inputs
         y = buf[1:].view(B, T) # targets (shifted by one)
@@ -46,6 +47,7 @@ class DataLoaderLite:
         return x, y
 
 # -----------------------------------------------------------------------------
+
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--run", default="toy")
@@ -89,6 +91,7 @@ warmup_steps = tcfg.warmup_iters
 # default is one full pass over the training data
 max_steps = args.max_steps or tcfg.max_iters or len(train_loader.tokens) // total_batch_size
 
+
 def get_lr(it):
     # 1) linear warmup for warmup_steps steps
     if it < warmup_steps:
@@ -101,6 +104,7 @@ def get_lr(it):
     assert 0 <= decay_ratio <= 1
     coeff = 0.5 * (1.0 + math.cos(math.pi * decay_ratio)) # starts at 1, goes to 0
     return min_lr + coeff * (max_lr - min_lr)
+
 
 optimizer = model.configure_optimizers(weight_decay=tcfg.weight_decay, learning_rate=max_lr,
                                        betas=(tcfg.beta1, tcfg.beta2), device_type=device)
@@ -189,9 +193,9 @@ for step in range(start_step, max_steps):
         if mcfg.use_moe:
             # share of tokens each expert got (last micro batch), one group per MoE layer
             loads = [b.mlp.load.tolist() for b in model.transformer.h if hasattr(b.mlp, "load")]
-            print("expert load:", " | ".join(" ".join(f"{p:.2f}" for p in l) for l in loads))
+            print("expert load:", " | ".join(" ".join(f"{p:.2f}" for p in layer_loads) for layer_loads in loads))
             with open(expert_file, "a") as f:
-                f.write(f"{step} " + " ".join(f"{p:.4f}" for l in loads for p in l) + "\n")
+                f.write(f"{step} " + " ".join(f"{p:.4f}" for layer_loads in loads for p in layer_loads) + "\n")
 
     # save a checkpoint so a kaggle cut-off doesn't lose everything
     if (step + 1) % tcfg.ckpt_interval == 0 or last_step:
