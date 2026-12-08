@@ -17,9 +17,12 @@ def test_overfit_one_batch(steps=300):
     mcfg, tcfg = get_config("toy")
     B, T = tcfg.batch_size, mcfg.block_size
 
-    # one fixed batch from the start of train.bin
-    tokens = np.memmap("data/train.bin", dtype=np.uint16, mode="r")
-    buf = torch.from_numpy(tokens[:B * T + 1].astype(np.int64))
+    # one fixed batch from the start of train.bin (or random tokens if data isn't prepared yet)
+    if os.path.exists("data/train.bin"):
+        tokens = np.memmap("data/train.bin", dtype=np.uint16, mode="r")
+        buf = torch.from_numpy(tokens[:B * T + 1].astype(np.int64))
+    else:
+        buf = torch.randint(0, mcfg.vocab_size, (B * T + 1,))
     x, y = buf[:-1].view(B, T), buf[1:].view(B, T)
 
     model = GPT(mcfg)
